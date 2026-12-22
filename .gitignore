@@ -1,0 +1,86 @@
+# Python virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# pytest
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.cache/
+
+# Ruff
+.ruff_cache/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# IDE-specific local files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.cursor/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+secrets.json
+
+# Streamlit secrets
+.streamlit/secrets.toml
+
+# Downloaded datasets
+data/
+datasets/
+*.parquet
+*.arrow
+*.feather
+
+# Generated chart caches
+.chart_cache/
+chart_cache/
+charts/
+figures/
+
+# Local database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Experiment outputs
+outputs/
+results/
+experiments/
+runs/
+artifacts/
+
+# Raw API responses
+raw_api_responses/
+api_responses/
+raw_responses/
+
+# Log files
+*.log
+logs/
