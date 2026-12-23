@@ -5,8 +5,12 @@ description = "Evaluation of Multi-Agent Multimodal Large Language Models for Ti
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "langfuse>=5.3.0",
     "matplotlib>=3.11.2",
+    "openai>=3.76.1",
+    "python-dotenv>=1.2.4",
     "streamlit>=1.69.0",
+    "tiktoken>=0.14.0",
     "tqdm>=4.70.2",
 ]
 

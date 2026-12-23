@@ -1,0 +1,93 @@
+{
+  "source": {
+    "publication": "Yu et al., TSRBench, ICML 2026, PMLR 306:150271-150302",
+    "publication_url": "https://proceedings.mlr.press/v306/yu26m.html",
+    "pdf_url": "https://raw.githubusercontent.com/mlresearch/v306/main/assets/yu26m/yu26m.pdf",
+    "arxiv": "https://arxiv.org/abs/2601.18744",
+    "website": "https://tsrbench.github.io/",
+    "table": "Table 2",
+    "verified_on": "2026-12-23",
+    "notes": [
+      "Scores are percentages as published in Table 2.",
+      "GPT-5 default results use low reasoning effort according to the publication.",
+      "The original text-only TSRBench scripts subsample numerical sequences with [::4] or [::6]. This project preserves complete sequences.",
+      "The ICML Table 2 header labels the fourth perception column CA. The dataset category is Similarity Analysis, and the original evaluation code uses Similarity Analysis. This file stores that column as SA.",
+      "The public website leaderboard page did not expose extractable numeric cells during verification, so values were taken from the ICML PDF Table 2.",
+      "Published reference rows are not experimental results from this project."
+    ]
+  },
+  "results": [
+    {
+      "label": "Published GPT-5 Numerical",
+      "model": "GPT-5",
+      "configuration": "numerical",
+      "modality": "T",
+      "scores": {
+        "PR": 75.7,
+        "NU": 62.1,
+        "AD": 61.2,
+        "SA": 69.0,
+        "ER": 42.3,
+        "CD": 55.3,
+        "AR": 85.3,
+        "TR": 68.8,
+        "NR": 72.2,
+        "DR": 50.0,
+        "IR": 62.0,
+        "TSF": 37.8,
+        "EP": 79.7,
+        "QualDM": 31.9,
+        "QuantDM": 32.0,
+        "Overall": 55.5
+      }
+    },
+    {
+      "label": "Published GPT-5 Visual",
+      "model": "GPT-5",
+      "configuration": "visual",
+      "modality": "V",
+      "scores": {
+        "PR": 83.6,
+        "NU": 72.4,
+        "AD": 69.8,
+        "SA": 73.5,
+        "ER": 34.6,
+        "CD": 37.0,
+        "AR": 81.3,
+        "TR": 68.1,
+        "NR": 64.0,
+        "DR": 48.0,
+        "IR": 57.0,
+        "TSF": 38.8,
+        "EP": 71.9,
+        "QualDM": 26.9,
+        "QuantDM": 30.0,
+        "Overall": 52.4
+      }
+    },
+    {
+      "label": "Published GPT-5 Multimodal",
+      "model": "GPT-5",
+      "configuration": "multimodal",
+      "modality": "T+V",
+      "scores": {
+        "PR": 84.9,
+        "NU": 72.4,
+        "AD": 61.2,
+        "SA": 70.8,
+        "ER": 38.9,
+        "CD": 50.3,
+        "AR": 93.3,
+        "TR": 68.8,
+        "NR": 72.0,
+        "DR": 44.0,
+        "IR": 58.0,
+        "TSF": 37.8,
+        "EP": 78.1,
+        "QualDM": 31.9,
+        "QuantDM": 34.3,
+        "Overall": 55.6
+      }
+    }
+  ]
+}

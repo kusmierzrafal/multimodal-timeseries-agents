@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from generate_charts import persist_observation_chart
 from tsrbench import (
     chart_path_for_task,
@@ -151,10 +153,11 @@ def test_perception_numerical_fills_placeholders_and_visual_does_not() -> None:
     assert "A. Beginning" in visual["prompt"]
 
 
+@pytest.mark.skipif(
+    not Path("data/raw/tsrbench/reasoning/numerical_reasoning.jsonl").exists(),
+    reason="TSRBench dataset is not available",
+)
 def test_representative_preparation_across_all_tasks() -> None:
-    dataset_root = Path("data/raw/tsrbench")
-    if not (dataset_root / "reasoning" / "numerical_reasoning.jsonl").exists():
-        return
 
     tasks = [
         "perception",

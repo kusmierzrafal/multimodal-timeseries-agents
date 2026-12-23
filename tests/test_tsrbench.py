@@ -300,8 +300,8 @@ def test_abductive_preparation_uses_original_schema() -> None:
 
     assert prepared["prompt"].startswith("You are an expert in basketball game analysis.")
     assert "12:00-1st | 0.200 | 0.800" in prepared["prompt"]
-    assert "9:27-1st | 0.300 | 0.700" in prepared["prompt"]
-    assert "0.000" not in prepared["prompt"]
+    assert "After critical event | 0.300 | 0.700" in prepared["prompt"]
+    assert "9:27-1st | 0.000 | 1.000" in prepared["prompt"]
     assert prepared["image_jpeg"].startswith(b"\xff\xd8")
     assert prepared["review_required"]
     assert prepared["prompt"] == prepared_changed["prompt"]

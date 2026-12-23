@@ -521,20 +521,10 @@ def review_notes_for_record(record: dict, task: str | None) -> list[str]:
                 "only the original series names."
             )
     if task == "abductive_reasoning":
-        context = record["context"]
-        times = context["history_times"] + context["future_times"]
-        win_prob = (
-            record["numerical_time_series"]["wp_Team A"]["history"]
-            + record["numerical_time_series"]["wp_Team A"]["future"]
+        notes.append(
+            "The numerical representation preserves the post-critical probability "
+            "sample and correctly aligns future event timestamps."
         )
-        if len(times) != len(win_prob):
-            notes.append(
-                "The original abductive scripts build the win-probability table by "
-                "iterating over event times. In this dataset there is one extra "
-                "win-probability sample, so the numerical and multimodal text tables omit "
-                "the last point. Visual preparation has no win-probability table; its chart "
-                "still plots the complete sequences."
-            )
     if task == "causal_reasoning":
         notes.append(
             "Causal choices are adjacency matrices. The original formatter inserts "
@@ -548,11 +538,18 @@ def review_notes_for_record(record: dict, task: str | None) -> list[str]:
     return notes
 
 
-def _attach_chart(prepared: dict, image_jpeg: bytes | None) -> dict:
+def _attach_chart(
+    prepared: dict,
+    image_jpeg: bytes | None,
+    encode_image: bool = True,
+) -> dict:
     prepared["image_jpeg"] = image_jpeg
-    prepared["messages"] = (
-        build_messages(prepared["prompt"], image_jpeg) if image_jpeg is not None else None
-    )
+    if image_jpeg is None:
+        prepared["messages"] = None
+    elif encode_image:
+        prepared["messages"] = build_messages(prepared["prompt"], image_jpeg)
+    else:
+        prepared["messages"] = None
     return prepared
 
 
@@ -560,6 +557,7 @@ def prepare_abductive_multimodal_input(
     record: dict,
     image_jpeg: bytes | None = None,
     generate_chart: bool = True,
+    encode_image: bool = True,
 ) -> dict:
     """Prepare the original abductive multimodal prompt and chart."""
     history_events = record["context"]["history_events"]
@@ -569,12 +567,6 @@ def prepare_abductive_multimodal_input(
     mcq = record["multiple_choice_question"]
     question = mcq["question"]
     choices = mcq["choices"]
-    ts_data = record["numerical_time_series"]
-
-    all_times = history_times + future_times
-    team_a_wp = ts_data["wp_Team A"]["history"] + ts_data["wp_Team A"]["future"]
-    team_b_wp = ts_data["wp_Team B"]["history"] + ts_data["wp_Team B"]["future"]
-
     past_events_text = "Past Events (History):\n"
     for time, event in zip(history_times, history_events, strict=True):
         past_events_text += f"- {time}: {event}\n"
@@ -583,11 +575,7 @@ def prepare_abductive_multimodal_input(
     for time, event in zip(future_times, future_events, strict=True):
         future_events_text += f"- {time}: {event}\n"
 
-    timeseries_text = "\nTime Series Data (Win Probability):\n"
-    timeseries_text += "Time | Team A Win Prob | Team B Win Prob\n"
-    timeseries_text += "-" * 60 + "\n"
-    for i, time in enumerate(all_times):
-        timeseries_text += f"{time} | {team_a_wp[i]:.3f} | {team_b_wp[i]:.3f}\n"
+    timeseries_text = format_abductive_win_probability_table(record)
 
     labels = ["A", "B", "C", "D", "E", "F"]
     choice_text = "\nOptions:\n"
@@ -633,6 +621,7 @@ def prepare_abductive_multimodal_input(
             "series_names": display_names,
         },
         image_jpeg,
+        encode_image=encode_image,
     )
 
 
@@ -641,6 +630,7 @@ def prepare_multimodal_input(
     task: str | None = None,
     image_jpeg: bytes | None = None,
     generate_chart: bool = True,
+    encode_image: bool = True,
 ) -> dict:
     """Prepare the multimodal text and image that would be sent to the model.
 
@@ -649,7 +639,10 @@ def prepare_multimodal_input(
     """
     if task == "abductive_reasoning" or (task is None and "multiple_choice_question" in record):
         return prepare_abductive_multimodal_input(
-            record, image_jpeg=image_jpeg, generate_chart=generate_chart
+            record,
+            image_jpeg=image_jpeg,
+            generate_chart=generate_chart,
+            encode_image=encode_image,
         )
 
     timeseries = record["timeseries"]
@@ -675,6 +668,7 @@ def prepare_multimodal_input(
             "series_names": series_names,
         },
         image_jpeg,
+        encode_image=encode_image,
     )
 
 
@@ -762,19 +756,57 @@ def format_abductive_choices(choices: list) -> str:
     return choice_text
 
 
+AFTER_CRITICAL_EVENT_LABEL = "After critical event"
+
+
+def abductive_observation_identity(record: dict) -> str:
+    filename = record.get("game_filename")
+    if isinstance(filename, str) and filename:
+        return filename
+    return "unknown observation"
+
+
 def format_abductive_win_probability_table(record: dict) -> str:
-    """Build the original abductive table, which iterates over event times."""
-    history_times = record["context"]["history_times"]
-    future_times = record["context"]["future_times"]
-    ts_data = record["numerical_time_series"]
-    all_times = history_times + future_times
-    team_a_wp = ts_data["wp_Team A"]["history"] + ts_data["wp_Team A"]["future"]
-    team_b_wp = ts_data["wp_Team B"]["history"] + ts_data["wp_Team B"]["future"]
+    """Build the abductive win-probability table with the post-critical sample."""
+    identity = abductive_observation_identity(record)
+    try:
+        history_times = record["context"]["history_times"]
+        future_times = record["context"]["future_times"]
+        team_a = record["numerical_time_series"]["wp_Team A"]
+        team_b = record["numerical_time_series"]["wp_Team B"]
+        team_a_history = team_a["history"]
+        team_a_future = team_a["future"]
+        team_b_history = team_b["history"]
+        team_b_future = team_b["future"]
+    except (KeyError, TypeError) as exc:
+        raise ValueError(f"Unexpected abductive schema for {identity}: {exc}") from exc
+
+    if (
+        len(history_times) != len(team_a_history)
+        or len(history_times) != len(team_b_history)
+        or len(team_a_future) != len(future_times) + 1
+        or len(team_b_future) != len(future_times) + 1
+    ):
+        raise ValueError(
+            "Unexpected abductive sequence lengths for "
+            f"{identity}: history_times={len(history_times)}, "
+            f"team_a_history={len(team_a_history)}, team_b_history={len(team_b_history)}, "
+            f"future_times={len(future_times)}, team_a_future={len(team_a_future)}, "
+            f"team_b_future={len(team_b_future)}."
+        )
+
     timeseries_text = "\nTime Series Data (Win Probability):\n"
     timeseries_text += "Time | Team A Win Prob | Team B Win Prob\n"
     timeseries_text += "-" * 60 + "\n"
-    for index, time in enumerate(all_times):
-        timeseries_text += f"{time} | {team_a_wp[index]:.3f} | {team_b_wp[index]:.3f}\n"
+    for index, time in enumerate(history_times):
+        timeseries_text += f"{time} | {team_a_history[index]:.3f} | {team_b_history[index]:.3f}\n"
+    timeseries_text += (
+        f"{AFTER_CRITICAL_EVENT_LABEL} | {team_a_future[0]:.3f} | {team_b_future[0]:.3f}\n"
+    )
+    for index, time in enumerate(future_times):
+        timeseries_text += (
+            f"{time} | {team_a_future[index + 1]:.3f} | {team_b_future[index + 1]:.3f}\n"
+        )
     return timeseries_text
 
 
@@ -845,7 +877,11 @@ def prepare_numerical_input(record: dict, task: str) -> dict:
     }
 
 
-def prepare_abductive_visual_input(record: dict, image_jpeg: bytes | None) -> dict:
+def prepare_abductive_visual_input(
+    record: dict,
+    image_jpeg: bytes | None,
+    encode_image: bool = True,
+) -> dict:
     """Prepare the original abductive visual-only prompt and chart."""
     question = record["multiple_choice_question"]["question"]
     choices = record["multiple_choice_question"]["choices"]
@@ -873,7 +909,7 @@ def prepare_abductive_visual_input(record: dict, image_jpeg: bytes | None) -> di
         "choice_text": choice_text,
         "review_notes": review_notes_for_record(record, "abductive_reasoning"),
     }
-    return _attach_chart(prepared, image_jpeg)
+    return _attach_chart(prepared, image_jpeg, encode_image=encode_image)
 
 
 def prepare_visual_input(
@@ -881,6 +917,7 @@ def prepare_visual_input(
     task: str,
     image_jpeg: bytes | None = None,
     generate_chart: bool = True,
+    encode_image: bool = True,
 ) -> dict:
     """Prepare the original TSRBench visual-only prompt and chart.
 
@@ -890,7 +927,7 @@ def prepare_visual_input(
     if image_jpeg is None and generate_chart:
         image_jpeg = generate_observation_chart(record, task)
     if task == "abductive_reasoning":
-        return prepare_abductive_visual_input(record, image_jpeg)
+        return prepare_abductive_visual_input(record, image_jpeg, encode_image=encode_image)
 
     question = record["question"]
     choices = record.get("choices", [])
@@ -914,4 +951,4 @@ def prepare_visual_input(
         "choice_text": choice_text,
         "review_notes": review_notes_for_record(record, task),
     }
-    return _attach_chart(prepared, image_jpeg)
+    return _attach_chart(prepared, image_jpeg, encode_image=encode_image)
