@@ -17,9 +17,14 @@ def test_app_runs_and_shows_research_overview() -> None:
     assert len(app.table) == 1
     overview = app.table[0].value
     assert list(overview.columns) == [
-        "ID",
         "Configuration",
         "Input representation",
         "Model calls",
     ]
-    assert list(overview["ID"]) == ["S1", "S2", "S3", "S4", "M1"]
+    assert list(overview["Configuration"]) == [
+        "Numerical",
+        "Visual",
+        "Multimodal",
+        "Iterative Multimodal",
+        "Multi-Agent",
+    ]
