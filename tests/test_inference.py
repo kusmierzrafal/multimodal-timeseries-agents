@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from inference import (
+    REQUEST_TIMEOUT_SECONDS,
     credentials_ready,
     estimate_cost_from_usage,
     estimate_request_cost,
@@ -14,6 +15,7 @@ from inference import (
     missing_credential_names,
     parse_model_response,
     prepare_configuration_input,
+    request_timeout,
     run_model_request,
     sanitize_error,
 )
@@ -234,3 +236,17 @@ def test_image_token_estimate_is_unavailable_without_jpeg_and_ignores_base64() -
     assert estimate["estimated_text_tokens"] == estimate_text_tokens(prompt)
     encoded = prompt + ("A" * 5000)
     assert estimate_text_tokens(encoded) > estimate["estimated_text_tokens"]
+
+
+def test_request_timeout_configuration() -> None:
+    timeout = request_timeout()
+    assert REQUEST_TIMEOUT_SECONDS == {
+        "connect": 10.0,
+        "read": 180.0,
+        "write": 60.0,
+        "pool": 30.0,
+    }
+    assert timeout.connect == 10.0
+    assert timeout.read == 180.0
+    assert timeout.write == 60.0
+    assert timeout.pool == 30.0

@@ -3,13 +3,13 @@ import json
 import streamlit as st
 
 from experiments import (
+    ExperimentLockError,
     classify_result_for_observation,
-    create_experiment,
     find_compatible_result_for_observation,
+    launch_experiment,
     list_observations,
     observation_from_selection,
     plan_experiment,
-    run_experiment,
     select_observations,
 )
 from inference import (
@@ -326,29 +326,28 @@ def render_individual_inference(task: str, index: int, record: dict) -> None:
     )
     if st.button("Run inference", disabled=run_disabled, key="explorer_run"):
         observation = observation_from_selection(task, index)
-        experiment = create_experiment(
-            model=model,
-            configuration=configuration,
-            reuse_existing=reuse_existing,
-            selected=[observation],
-            filters={
-                "category": observation["category"],
-                "task": task,
-                "domain": observation["domain"] or "All",
-                "observation_limit": 1,
-                "seed": 0,
-            },
-            max_workers=1,
-        )
-        loaded = run_experiment(
-            experiment["path"],
-            [observation],
-            enable_tracing=credentials_ready(),
-            retry_ambiguous=retry_ambiguous,
-            max_workers=1,
-        )
-        st.session_state["explorer_result"] = loaded["records"][-1]
-        st.session_state["explorer_result_key"] = result_key
+        try:
+            loaded = launch_experiment(
+                model=model,
+                configuration=configuration,
+                reuse_existing=reuse_existing,
+                selected=[observation],
+                filters={
+                    "category": observation["category"],
+                    "task": task,
+                    "domain": observation["domain"] or "All",
+                    "observation_limit": 1,
+                    "seed": 0,
+                },
+                max_workers=1,
+                enable_tracing=credentials_ready(),
+                retry_ambiguous=retry_ambiguous,
+            )
+        except ExperimentLockError:
+            st.warning("Another experiment is already running. Wait for it to finish.")
+        else:
+            st.session_state["explorer_result"] = loaded["records"][-1]
+            st.session_state["explorer_result_key"] = result_key
 
     if "explorer_result" in st.session_state:
         render_inference_result(st.session_state["explorer_result"])
@@ -583,20 +582,6 @@ def render_experiments() -> None:
         confirmed = st.checkbox("I confirm this multi-observation experiment.")
     run_disabled = (not credentials_ready() and plan["executable_requests"] > 0) or not confirmed
     if st.button("Run experiment", disabled=run_disabled):
-        experiment = create_experiment(
-            model=model,
-            configuration=configuration,
-            reuse_existing=reuse_existing,
-            selected=selected,
-            filters={
-                "category": category,
-                "task": task,
-                "domain": domain,
-                "observation_limit": int(limit) if limit is not None else None,
-                "seed": int(seed),
-            },
-            max_workers=int(max_workers),
-        )
         progress = st.progress(0.0)
         status = st.empty()
 
@@ -613,9 +598,12 @@ def render_experiments() -> None:
                 if update.get("inference_per_second") is not None
                 else "unavailable"
             )
+            active_ids = update.get("active_observation_ids") or []
+            active_text = ", ".join(active_ids) if active_ids else "none"
             status.write(
                 f"Completed {update['completed']} / {update['total']} "
                 f"({fraction:.1%}). Active: {update.get('active', 0)}. "
+                f"Active observations: {active_text}. "
                 f"Remaining observations: {update.get('remaining', 0)}. "
                 f"Current task: {update['current_task']}. "
                 f"Correct: {update['correct']}. Incorrect: {update['incorrect']}. "
@@ -627,21 +615,34 @@ def render_experiments() -> None:
                 f"Estimated execution cost: {format_usd(update['estimated_cost_usd'])}."
             )
 
-        loaded = run_experiment(
-            experiment["path"],
-            selected,
-            enable_tracing=credentials_ready(),
-            progress_callback=on_progress,
-            retry_ambiguous=retry_ambiguous,
-            max_workers=int(max_workers),
-        )
-        st.success(
-            "Experiment "
-            + loaded["experiment_id"]
-            + " finished with status "
-            + loaded["config"]["status"]
-            + "."
-        )
+        try:
+            loaded = launch_experiment(
+                model=model,
+                configuration=configuration,
+                reuse_existing=reuse_existing,
+                selected=selected,
+                filters={
+                    "category": category,
+                    "task": task,
+                    "domain": domain,
+                    "observation_limit": int(limit) if limit is not None else None,
+                    "seed": int(seed),
+                },
+                max_workers=int(max_workers),
+                enable_tracing=credentials_ready(),
+                progress_callback=on_progress,
+                retry_ambiguous=retry_ambiguous,
+            )
+        except ExperimentLockError:
+            st.warning("Another experiment is already running. Wait for it to finish.")
+        else:
+            st.success(
+                "Experiment "
+                + loaded["experiment_id"]
+                + " finished with status "
+                + loaded["config"]["status"]
+                + "."
+            )
 
 
 def _display_rows(rows: list[dict], accuracy_keys: list[str]) -> list[dict]:

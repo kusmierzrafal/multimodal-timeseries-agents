@@ -111,7 +111,7 @@ SECRET_PATTERN = re.compile(
 )
 REQUEST_TIMEOUT_SECONDS = {
     "connect": 10.0,
-    "read": 600.0,
+    "read": 180.0,
     "write": 60.0,
     "pool": 30.0,
 }

@@ -210,7 +210,19 @@ def pid_is_running(pid: int) -> bool:
         os.kill(pid, 0)
     except OSError:
         return False
-    return True
+    try:
+        result = subprocess.run(
+            ["ps", "-o", "state=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return True
+    state = result.stdout.strip()
+    if not state:
+        return result.returncode != 0
+    return "Z" not in state
 
 
 def acquire_lock(lock_path: Path, message: str) -> Path:
@@ -286,6 +298,51 @@ def create_experiment(
     write_json(directory / "config.json", config)
     (directory / "results.jsonl").touch()
     return {"experiment_id": experiment_id, "path": directory, "config": config}
+
+
+def launch_experiment(
+    *,
+    model: str,
+    configuration: str,
+    reuse_existing: bool,
+    selected: list[dict],
+    filters: dict,
+    experiments_root: Path | None = None,
+    dataset_root: Path | None = None,
+    max_workers: int = DEFAULT_MAX_WORKERS,
+    client: object | None = None,
+    enable_tracing: bool = True,
+    charts_root: Path | None = None,
+    progress_callback=None,
+    retry_ambiguous: bool = False,
+) -> dict:
+    """Acquire the execution lock, then create and run one experiment."""
+    global_lock = acquire_global_lock(experiments_root)
+    try:
+        experiment = create_experiment(
+            model=model,
+            configuration=configuration,
+            reuse_existing=reuse_existing,
+            selected=selected,
+            filters=filters,
+            experiments_root=experiments_root,
+            dataset_root=dataset_root,
+            max_workers=max_workers,
+        )
+        return run_experiment(
+            experiment["path"],
+            selected,
+            client=client,
+            enable_tracing=enable_tracing,
+            charts_root=charts_root,
+            experiments_root=experiments_root,
+            progress_callback=progress_callback,
+            retry_ambiguous=retry_ambiguous,
+            max_workers=max_workers,
+            global_lock=global_lock,
+        )
+    finally:
+        release_lock(global_lock)
 
 
 def update_experiment_status(experiment_dir: Path, status: str) -> None:
@@ -1042,6 +1099,9 @@ def _update_stats(stats: dict, result: dict) -> None:
             stats["estimated_cost_usd"] += cost
 
 
+PROGRESS_REFRESH_SECONDS = 1.0
+
+
 def _progress_payload(
     stats: dict,
     *,
@@ -1049,6 +1109,7 @@ def _progress_payload(
     active: int,
     current_task: str | None,
     started: float,
+    active_observation_ids: list[str] | None = None,
 ) -> dict:
     elapsed = time.perf_counter() - started
     remaining_obs = max(total - stats["completed"], 0)
@@ -1064,6 +1125,7 @@ def _progress_payload(
         "active": active,
         "remaining": remaining_obs,
         "current_task": current_task,
+        "active_observation_ids": list(active_observation_ids or []),
         "elapsed_seconds": elapsed,
         "remaining_seconds": remaining,
         "observations_per_second": observations_per_second,
@@ -1082,6 +1144,7 @@ def run_experiment(
     progress_callback=None,
     retry_ambiguous: bool = False,
     max_workers: int | None = None,
+    global_lock: Path | None = None,
 ) -> dict:
     config = json.loads((experiment_dir / "config.json").read_text(encoding="utf-8"))
     if enable_tracing and not credentials_ready() and client is None:
@@ -1089,10 +1152,10 @@ def run_experiment(
         raise RuntimeError(f"Missing environment variables: {missing}")
 
     workers = clamp_max_workers(max_workers or config.get("max_workers"))
-    result_index = (
-        load_result_index(experiments_root) if config.get("reuse_existing_results") else None
-    )
-    global_lock = acquire_global_lock(experiments_root)
+    owns_global_lock = global_lock is None
+    if owns_global_lock:
+        global_lock = acquire_global_lock(experiments_root)
+    result_index = None
     experiment_lock = None
     executor = None
     started = time.perf_counter()
@@ -1116,24 +1179,36 @@ def run_experiment(
     pending = list(selected)
     seen_ids: set[str] = set()
     try:
+        result_index = (
+            load_result_index(experiments_root) if config.get("reuse_existing_results") else None
+        )
         experiment_lock = acquire_experiment_lock(experiment_dir)
         update_experiment_status(experiment_dir, "running")
         total = len(selected)
         executor = ThreadPoolExecutor(max_workers=workers)
 
+        def active_observation_ids() -> list[str]:
+            return [observation["observation_id"] for observation, _ in futures.values()]
+
+        def report_progress(current_task: str | None = None) -> None:
+            if progress_callback is None:
+                return
+            active_ids = active_observation_ids()
+            progress_callback(
+                _progress_payload(
+                    stats,
+                    total=total,
+                    active=len(futures),
+                    current_task=current_task,
+                    started=started,
+                    active_observation_ids=active_ids,
+                )
+            )
+
         def persist_completed(result: dict, observation: dict) -> None:
             persist_result(experiment_dir, result)
             _update_stats(stats, result)
-            if progress_callback is not None:
-                progress_callback(
-                    _progress_payload(
-                        stats,
-                        total=total,
-                        active=len(futures),
-                        current_task=observation["task"],
-                        started=started,
-                    )
-                )
+            report_progress(observation["task"])
 
         def collect_done(done_futures) -> None:
             nonlocal consecutive_failures, stop_submitting, persistence_error
@@ -1248,10 +1323,18 @@ def run_experiment(
                     result_index=result_index,
                 )
                 futures[future] = (observation, fingerprint)
+                report_progress(observation["task"])
             if not futures:
                 break
-            done, _ = wait(tuple(futures), return_when=FIRST_COMPLETED)
-            collect_done(done)
+            done, _ = wait(
+                tuple(futures),
+                timeout=PROGRESS_REFRESH_SECONDS,
+                return_when=FIRST_COMPLETED,
+            )
+            if done:
+                collect_done(done)
+            else:
+                report_progress()
         if persistence_error is not None:
             update_experiment_status(experiment_dir, "stopped")
             raise persistence_error
@@ -1297,7 +1380,8 @@ def run_experiment(
             flush_tracing()
         if experiment_lock is not None:
             release_lock(experiment_lock)
-        release_lock(global_lock)
+        if owns_global_lock and global_lock is not None:
+            release_lock(global_lock)
 
 
 def observation_from_selection(task: str, index: int, dataset_root: Path | None = None) -> dict:

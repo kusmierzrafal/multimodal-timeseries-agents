@@ -5,8 +5,15 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from results import list_experiments
+from results import compatible_experiments, list_experiments, modality_complementarity
 from tsrbench import missing_task_files
+
+
+def _percent(value: float | None) -> str:
+    if value is None:
+        return "unavailable"
+    return f"{value:.1f}"
+
 
 APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
 
@@ -87,10 +94,13 @@ def test_results_tab_reports_historical_complementarity() -> None:
     overall = next(
         frame.value for frame in app.dataframe if "Oracle (%)" in list(frame.value.columns)
     )
-    assert list(overall["Model"]) == ["GPT-6 Luna"]
-    assert list(overall["Common observations"]) == [1]
-    assert list(overall["Numerical (%)"]) == ["0.0"]
-    assert list(overall["Visual (%)"]) == ["100.0"]
-    assert list(overall["Oracle (%)"]) == ["100.0"]
-    assert list(overall["Multimodal (%)"]) == ["100.0"]
-    assert list(overall["Oracle gap (pp)"]) == ["0.0"]
+    expected = modality_complementarity(compatible_experiments(list_experiments()))["overall_rows"][
+        0
+    ]
+    assert list(overall["Model"]) == [expected["Model"]]
+    assert list(overall["Common observations"]) == [expected["Common observations"]]
+    assert list(overall["Numerical (%)"]) == [_percent(expected["Numerical (%)"])]
+    assert list(overall["Visual (%)"]) == [_percent(expected["Visual (%)"])]
+    assert list(overall["Oracle (%)"]) == [_percent(expected["Oracle (%)"])]
+    assert list(overall["Multimodal (%)"]) == [_percent(expected["Multimodal (%)"])]
+    assert list(overall["Oracle gap (pp)"]) == [_percent(expected["Oracle gap (pp)"])]

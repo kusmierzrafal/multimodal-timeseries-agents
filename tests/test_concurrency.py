@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import signal
 import threading
 import time
 from pathlib import Path
@@ -16,7 +18,9 @@ from experiments import (
     PersistenceError,
     acquire_global_lock,
     create_experiment,
+    launch_experiment,
     observation_from_selection,
+    pid_is_running,
     plan_experiment,
     release_lock,
     run_experiment,
@@ -432,6 +436,31 @@ def test_ambiguous_timeout_is_not_automatically_repeated(tmp_path: Path) -> None
     assert first_records[0]["response_status"] == "api_failure"
 
 
+def test_timeout_remains_ambiguous(tmp_path: Path) -> None:
+    dataset_root = tmp_path / "dataset"
+    _write_dataset(dataset_root, 1)
+    selected = _selected(dataset_root, 1)
+    first_client = ConcurrentClient(
+        ConcurrentCompletions(error_for=lambda kwargs, call_number: TimeoutError("timeout"))
+    )
+    first, _, experiments_root = _run(tmp_path, selected, first_client, 1)
+    plan = plan_experiment(
+        selected,
+        model="gpt-6-luna",
+        configuration="numerical",
+        reuse_existing=True,
+        experiments_root=experiments_root,
+        dataset_root=dataset_root,
+        cache_path=tmp_path / "token_estimates.json",
+    )
+    records = unique_prediction_records(load_jsonl_records(first["path"] / "results.jsonl"))
+    assert records[0]["response_status"] == "api_failure"
+    assert "timeout" in (records[0].get("error") or "").lower()
+    assert plan["ambiguous"] == 1
+    assert plan["new_requests"] == 0
+    assert first_client.chat.completions.calls
+
+
 def test_execution_lock_prevents_duplicate_launch_and_releases_after_failure(
     tmp_path: Path,
 ) -> None:
@@ -783,3 +812,137 @@ def test_missing_input_is_not_counted_as_inferred(tmp_path: Path) -> None:
     assert client.chat.completions.calls == []
     assert updates[-1]["inferred"] == 0
     assert updates[-1]["failed"] == 1
+
+
+def _reap(pid: int) -> None:
+    try:
+        os.waitpid(pid, 0)
+    except ChildProcessError:
+        return
+
+
+def test_zombie_pid_is_treated_as_terminated() -> None:
+    pid = os.fork()
+    if pid == 0:
+        os._exit(0)
+    try:
+        deadline = time.time() + 2
+        while time.time() < deadline and pid_is_running(pid):
+            time.sleep(0.01)
+        assert pid_is_running(pid) is False
+    finally:
+        _reap(pid)
+
+
+def test_suspended_pid_is_treated_as_alive() -> None:
+    pid = os.fork()
+    if pid == 0:
+        signal.pause()
+        os._exit(0)
+    try:
+        os.kill(pid, signal.SIGSTOP)
+        time.sleep(0.05)
+        assert pid_is_running(pid) is True
+    finally:
+        os.kill(pid, signal.SIGCONT)
+        os.kill(pid, signal.SIGTERM)
+        _reap(pid)
+
+
+def test_stale_lock_from_zombie_pid_is_recovered(tmp_path: Path) -> None:
+    experiments_root = tmp_path / "experiments"
+    experiments_root.mkdir()
+    pid = os.fork()
+    if pid == 0:
+        os._exit(0)
+    try:
+        deadline = time.time() + 2
+        while time.time() < deadline and pid_is_running(pid):
+            time.sleep(0.01)
+        lock_path = experiments_root / ".execution.lock"
+        lock_path.write_text(str(pid), encoding="utf-8")
+        acquired = acquire_global_lock(experiments_root)
+        assert acquired == lock_path
+        release_lock(acquired)
+    finally:
+        _reap(pid)
+
+
+def test_suspended_pid_keeps_existing_lock(tmp_path: Path) -> None:
+    experiments_root = tmp_path / "experiments"
+    experiments_root.mkdir()
+    pid = os.fork()
+    if pid == 0:
+        signal.pause()
+        os._exit(0)
+    try:
+        os.kill(pid, signal.SIGSTOP)
+        time.sleep(0.05)
+        lock_path = experiments_root / ".execution.lock"
+        lock_path.write_text(str(pid), encoding="utf-8")
+        with pytest.raises(ExperimentLockError):
+            acquire_global_lock(experiments_root)
+        assert lock_path.read_text(encoding="utf-8") == str(pid)
+    finally:
+        os.kill(pid, signal.SIGCONT)
+        os.kill(pid, signal.SIGTERM)
+        _reap(pid)
+
+
+def test_rejected_launch_does_not_create_experiment_directory(tmp_path: Path) -> None:
+    dataset_root = tmp_path / "dataset"
+    experiments_root = tmp_path / "experiments"
+    _write_dataset(dataset_root, 1)
+    selected = _selected(dataset_root, 1)
+    experiments_root.mkdir()
+    lock_path = acquire_global_lock(experiments_root)
+    try:
+        with pytest.raises(ExperimentLockError):
+            launch_experiment(
+                model="gpt-6-luna",
+                configuration="numerical",
+                reuse_existing=False,
+                selected=selected,
+                filters={},
+                experiments_root=experiments_root,
+                dataset_root=dataset_root,
+                max_workers=1,
+                client=ConcurrentClient(ConcurrentCompletions()),
+                enable_tracing=False,
+            )
+        created = [path for path in experiments_root.iterdir() if path.is_dir()]
+        assert created == []
+    finally:
+        release_lock(lock_path)
+
+
+def test_launch_releases_lock_after_execution_error(tmp_path: Path) -> None:
+    dataset_root = tmp_path / "dataset"
+    experiments_root = tmp_path / "experiments"
+    _write_dataset(dataset_root, 1)
+    selected = _selected(dataset_root, 1)
+
+    def boom(path, record):
+        raise PersistenceError("disk full")
+
+    original = run_experiment.__globals__["persist_result"]
+    run_experiment.__globals__["persist_result"] = boom
+    try:
+        with pytest.raises(PersistenceError):
+            launch_experiment(
+                model="gpt-6-luna",
+                configuration="numerical",
+                reuse_existing=False,
+                selected=selected,
+                filters={},
+                experiments_root=experiments_root,
+                dataset_root=dataset_root,
+                max_workers=1,
+                client=ConcurrentClient(ConcurrentCompletions()),
+                enable_tracing=False,
+            )
+    finally:
+        run_experiment.__globals__["persist_result"] = original
+    acquired = acquire_global_lock(experiments_root)
+    release_lock(acquired)
+    assert not (experiments_root / ".execution.lock").exists()
