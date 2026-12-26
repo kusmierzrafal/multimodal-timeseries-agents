@@ -482,6 +482,42 @@ def complementarity_counts(paired: list[tuple], task: str | None = None) -> dict
     }
 
 
+def excluded_observation_ids(
+    by_configuration: dict[str, dict],
+    common_ids: set[str],
+) -> set[str]:
+    selected = set()
+    for experiment in by_configuration.values():
+        selected.update(selected_ids(experiment))
+    return selected - common_ids
+
+
+def records_by_observation_id(by_configuration: dict[str, dict]) -> dict[str, dict]:
+    records: dict[str, dict] = {}
+    for configuration in CONFIGURATION_ORDER:
+        for record in completed_records(by_configuration[configuration]):
+            observation_id = record.get("observation_id")
+            if observation_id and observation_id not in records:
+                records[str(observation_id)] = record
+    return records
+
+
+def excluded_count_for_task(
+    excluded_ids: set[str],
+    records: dict[str, dict],
+    task: str | None,
+) -> int:
+    if task is None:
+        return len(excluded_ids)
+    key = next(item_key for item_column, item_key in TASK_COLUMNS if item_column == task)
+    return sum(
+        1
+        for observation_id in excluded_ids
+        if (record := records.get(observation_id)) is not None
+        and _observation_in_task(record, task, key)
+    )
+
+
 def complementarity_row(
     *,
     scope: str,
@@ -512,7 +548,7 @@ def complementarity_row(
         **counts,
         "numerical_visual_agreement": agreement,
         "numerical_visual_disagreement": disagreement,
-        "excluded_observations": excluded_observations if scope == "overall" else 0,
+        "excluded_observations": excluded_observations,
         "numerical_accuracy": numerical_accuracy,
         "visual_accuracy": visual_accuracy,
         "multimodal_accuracy": multimodal_accuracy,
@@ -536,7 +572,8 @@ def complementarity_row(
 def complementarity_rows(
     paired: list[tuple],
     visual_by_id: dict[str, dict],
-    excluded_observations: int,
+    excluded_ids: set[str],
+    records: dict[str, dict],
 ) -> list[dict]:
     rows = [
         complementarity_row(
@@ -544,7 +581,7 @@ def complementarity_rows(
             task="Overall",
             paired=paired,
             visual_by_id=visual_by_id,
-            excluded_observations=excluded_observations,
+            excluded_observations=excluded_count_for_task(excluded_ids, records, None),
         )
     ]
     for column, _ in TASK_COLUMNS:
@@ -554,7 +591,7 @@ def complementarity_rows(
                 task=column,
                 paired=paired,
                 visual_by_id=visual_by_id,
-                excluded_observations=excluded_observations,
+                excluded_observations=excluded_count_for_task(excluded_ids, records, column),
             )
         )
     return rows
@@ -929,7 +966,7 @@ def export_results(
     )
     experiments = load_selected_experiments(experiment_ids, root)
     by_configuration = require_compatible_baselines(experiments)
-    paired, excluded, common_ids = paired_records(by_configuration)
+    paired, _excluded, common_ids = paired_records(by_configuration)
     expected_common = common_observation_ids(list(by_configuration.values()))
     if common_ids != expected_common:
         raise ExportError("Paired observation identity does not match scored intersection.")
@@ -962,7 +999,12 @@ def export_results(
     write_csv(
         written["complementarity.csv"],
         COMPLEMENTARITY_FIELDS,
-        complementarity_rows(paired, visual_by_id, excluded),
+        complementarity_rows(
+            paired,
+            visual_by_id,
+            excluded_observation_ids(by_configuration, common_ids),
+            records_by_observation_id(by_configuration),
+        ),
     )
     write_csv(written["correctness_patterns.csv"], PATTERN_FIELDS, pattern_rows(paired))
     write_csv(written["statistical_tests.csv"], STATISTICAL_FIELDS, statistical_rows(paired))

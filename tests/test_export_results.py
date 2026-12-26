@@ -342,3 +342,49 @@ def test_incomplete_selection_is_rejected(tmp_path: Path) -> None:
     ids = _write_baselines(tmp_path)
     with pytest.raises(ExportError, match="Missing"):
         export_results(ids[:2], tmp_path / "out", experiments_root=tmp_path)
+
+
+def test_task_excluded_observations_use_task_mapping(tmp_path: Path) -> None:
+    ids = []
+    extra = {
+        "numerical": _record(
+            "perception:0001",
+            "api_failure",
+            None,
+            result_id="numerical-perception-fail",
+            input_tokens=None,
+            output_tokens=None,
+        ),
+        "visual": _record(
+            "perception:0001",
+            "correct",
+            "A",
+            result_id="visual-perception-failobs",
+        ),
+        "multimodal": _record(
+            "perception:0001",
+            "correct",
+            "A",
+            result_id="multimodal-perception-failobs",
+        ),
+    }
+    extra["numerical"]["perception_category"] = "Noise Understanding"
+    extra["visual"]["perception_category"] = "Noise Understanding"
+    extra["multimodal"]["perception_category"] = "Noise Understanding"
+    for configuration in ("numerical", "visual", "multimodal"):
+        experiment_id = f"exp-{configuration}"
+        records = _configuration_records(configuration)
+        records.append(extra[configuration])
+        _write_experiment(tmp_path, experiment_id, configuration, records)
+        ids.append(experiment_id)
+
+    output = tmp_path / "out"
+    export_results(ids, output, experiments_root=tmp_path)
+    complementarity = {row["task"]: row for row in _read_csv(output / "complementarity.csv")}
+    assert complementarity["Overall"]["excluded_observations"] == "3"
+    assert complementarity["NR"]["excluded_observations"] == "2"
+    assert complementarity["NU"]["excluded_observations"] == "1"
+    assert complementarity["PR"]["excluded_observations"] == "0"
+    for task, row in complementarity.items():
+        if task not in {"Overall", "NR", "NU"}:
+            assert row["excluded_observations"] == "0"
