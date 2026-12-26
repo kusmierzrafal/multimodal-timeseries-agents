@@ -129,6 +129,19 @@ Task scores are micro-averages over scored observations. Category and overall sc
 
 Published GPT-5 Numerical, Visual, and Multimodal reference scores are stored in `published_tsrbench_results.json` from ICML 2026 Table 2. Those rows are published references, not experiments from this project. Direct comparison with published scores is appropriate only for complete compatible task scopes.
 
+Compact thesis research files can be exported from explicitly selected experiments:
+
+```bash
+uv run python export_results.py \
+  --experiments \
+  20261226_102603_luna_numerical_0bb7738a \
+  20261226_111217_luna_visual_80279341 \
+  20261226_114842_luna_multimodal_b2bbbc81 \
+  --output ../multimodal-timeseries-thesis/data/results
+```
+
+The exporter writes aggregate CSV and JSON files only. It does not copy raw responses, prompts, or credentials.
+
 The Results tab also reports paired modality complementarity for selected Numerical and Visual experiments of the same model. Observations are matched by task and original index. Oracle accuracy is the proportion answered correctly by at least one of those two configurations. When Multimodal results are also selected, Multimodal accuracy and the Oracle gap use the same common successfully scored observations. Invalid, missing, failed, and in-flight predictions are excluded from the paired denominator. Published GPT-5 scores are not converted into Oracle values.
 
 ## Setup
